@@ -58,9 +58,20 @@ std::unordered_map<std::string, std::string> clientside_mapping; //iec61850 da -
 std::string trimFC(char *entryName)
 {
     std::string object = "";
+    bool insideBrackets = false;
 
-    for (int i = 0; i < strlen(entryName) && entryName[i] != '['; i++) {
-        object += entryName[i];
+    for (int i = 0; i < strlen(entryName); i++) {
+        if (entryName[i] == '[') {
+            insideBrackets = true;
+            continue;
+        }
+        if (entryName[i] == ']') {
+            insideBrackets = false;
+            continue;
+        }
+        if (!insideBrackets) {
+            object += entryName[i];
+        }
     }
 
     return object;
@@ -149,6 +160,13 @@ void sendOperateCommand(int iedindex, std::string target, bool newVal)
     MmsValue *ctlVal = MmsValue_newBoolean(newVal);
 
     ControlObjectClient_setOrigin(control, NULL, 3);
+    if (!ControlObjectClient_selectWithValue(control, ctlVal)) {
+        sprintf(log_msg_iecclient, "Failed to select-with-value %s for IED%i (error code: %d)\n", trimmedtarget.c_str(), iedindex, (int)ControlObjectClient_getLastError(control));
+        log(log_msg_iecclient);
+        MmsValue_delete(ctlVal);
+        ControlObjectClient_destroy(control);
+        return;
+    }
 
     if (ControlObjectClient_operate(control, ctlVal, 0 /* operate now */)) {
         sprintf(log_msg_iecclient, "%s operated successfully\n", trimmedtarget.c_str());
@@ -179,15 +197,28 @@ void checkControlChanges()
                 std::string stvalstr = it.first;
                 stvalstr = stvalstr.substr(0, stvalstr.find("Oper"));
                 stvalstr = stvalstr + "stVal";
-                bool iedvalue = IedConnection_readBooleanValue(con, &error, stvalstr.c_str(), IEC61850_FC_ST);
-                if(error != IED_ERROR_OK) {
+                MmsValue* stvalMms = IedConnection_readObject(con, &error, stvalstr.c_str(), IEC61850_FC_ST);
+                if(error != IED_ERROR_OK || stvalMms == NULL) {
                     sprintf(log_msg_iecclient, "ErrorCheckingValueBeforeWriting for %s\n", stvalstr.c_str());
                     log(log_msg_iecclient);
                     continue;
                 }
-                if (iedvalue == newvalue) {
+                bool skip;
+                MmsType stvalType = MmsValue_getType(stvalMms);
+                if (stvalType == MMS_BOOLEAN) {
+                    skip = ((bool) MmsValue_getBoolean(stvalMms) == newvalue);
+                }
+                else {
+                    /* Dbpos: skip only if the device is exactly in the requested state;
+                       intermediate (00) and bad (11) never suppress a command */
+                    Dbpos pos = Dbpos_fromMmsValue(stvalMms);
+                    skip = newvalue ? (pos == DBPOS_ON) : (pos == DBPOS_OFF);
+                }
+                MmsValue_delete(stvalMms);
+                if (skip) {
                     continue;
                 }
+               
 
                 if (newvalue) {
                     sprintf(log_msg_iecclient, "Change in value detected (%s) = true\n", it.first.c_str());
@@ -204,6 +235,108 @@ void checkControlChanges()
             }
         }
     }
+}
+
+void checkSettingGroupChanges()
+{
+    static int lastRequestedSG = -1;
+    int16_t requestedSG = read_int16("%QW0.0");
+
+    if (requestedSG == lastRequestedSG || requestedSG <= 0) {
+        return;
+    }
+
+    int iedIndex = -1;
+    for (int i = 0; i < iedlist.size(); i++) {
+        if (iedlist.at(i).ipaddr == "172.16.1.3") {
+            iedIndex = i;
+            break;
+        }
+    }
+
+    if (iedIndex == -1) {
+        sprintf(log_msg_iecclient, "SGCB: could not find IED with ip 172.16.1.3\n");
+        log(log_msg_iecclient);
+        return;
+    }
+
+    IedConnection con = conList.at(iedIndex);
+    IedClientError error;
+    MmsValue* sgValue = MmsValue_newUnsignedFromUint32((uint32_t)requestedSG);
+
+    IedConnection_writeObject(con, &error,
+        "P10_OCApplication/LLN0.SGCB.ActSG", IEC61850_FC_SP, sgValue);
+
+    if (error == IED_ERROR_OK) {
+        /* read-back verification of the active settings group */
+        MmsValue* actSg = IedConnection_readObject(con, &error,
+            "P10_OCApplication/LLN0.SGCB.ActSG", IEC61850_FC_SP);
+        if (error == IED_ERROR_OK && actSg != NULL &&
+            MmsValue_toUint32(actSg) == (uint32_t)requestedSG) {
+            sprintf(log_msg_iecclient, "SGCB.ActSG write to %d succeeded, read-back confirmed\n", requestedSG);
+            lastRequestedSG = requestedSG;
+        } else {
+            sprintf(log_msg_iecclient, "SGCB.ActSG write to %d accepted, read-back MISMATCH (read %d, error %d)\n",
+                requestedSG, actSg ? (int)MmsValue_toUint32(actSg) : -1, (int)error);
+        }
+        if (actSg != NULL) MmsValue_delete(actSg);
+    } else {
+        sprintf(log_msg_iecclient, "SGCB.ActSG write to %d FAILED, error: %d\n", requestedSG, (int)error);
+    }
+    log(log_msg_iecclient);
+
+    MmsValue_delete(sgValue);
+}
+
+void checkSettingGroupChangesDist()
+{
+    static int lastRequestedSG = -1;
+    int16_t requestedSG = read_int16("%QW1.0");
+
+    if (requestedSG == lastRequestedSG || requestedSG <= 0) {
+        return;
+    }
+
+    int iedIndex = -1;
+    for (int i = 0; i < iedlist.size(); i++) {
+        if (iedlist.at(i).ipaddr == "172.16.1.2") {
+            iedIndex = i;
+            break;
+        }
+    }
+
+    if (iedIndex == -1) {
+        sprintf(log_msg_iecclient, "SGCB: could not find IED with ip 172.16.1.2\n");
+        log(log_msg_iecclient);
+        return;
+    }
+
+    IedConnection con = conList.at(iedIndex);
+    IedClientError error;
+    MmsValue* sgValue = MmsValue_newUnsignedFromUint32((uint32_t)requestedSG);
+
+    IedConnection_writeObject(con, &error,
+        "DIST_P10Application/LLN0.SGCB.ActSG", IEC61850_FC_SP, sgValue);
+
+    if (error == IED_ERROR_OK) {
+        /* read-back verification of the active settings group */
+        MmsValue* actSg = IedConnection_readObject(con, &error,
+            "DIST_P10Application/LLN0.SGCB.ActSG", IEC61850_FC_SP);
+        if (error == IED_ERROR_OK && actSg != NULL &&
+            MmsValue_toUint32(actSg) == (uint32_t)requestedSG) {
+            sprintf(log_msg_iecclient, "SGCB.ActSG (DIST) write to %d succeeded, read-back confirmed\n", requestedSG);
+            lastRequestedSG = requestedSG;
+        } else {
+            sprintf(log_msg_iecclient, "SGCB.ActSG (DIST) write to %d accepted, read-back MISMATCH (read %d, error %d)\n",
+                requestedSG, actSg ? (int)MmsValue_toUint32(actSg) : -1, (int)error);
+        }
+        if (actSg != NULL) MmsValue_delete(actSg);
+    } else {
+        sprintf(log_msg_iecclient, "SGCB.ActSG (DIST) write to %d FAILED, error: %d\n", requestedSG, (int)error);
+    }
+    log(log_msg_iecclient);
+
+    MmsValue_delete(sgValue);
 }
 
 void process_client_mapping()
@@ -377,7 +510,7 @@ void run_iec61850_client()
             std::vector<std::pair<std::string, std::string>> &reportvector = ied.rcb_dataset_list.at(j);
             bool isReportConnected = false;
             for (int k = 0; k < reportvector.size() && !isReportConnected; k++) {
-                std::pair<std::string, std::string> &report_dataset = reportvector.at(k);
+                std::pair<std::string, std::string> report_dataset = reportvector.at(k);
 
                 rcb = IedConnection_getRCBValues(con, &error, report_dataset.first.c_str(), NULL);
                 if (error != IED_ERROR_OK) {
@@ -396,6 +529,16 @@ void run_iec61850_client()
                 IedConnection_installReportHandler(con, report_dataset.first.c_str(), ClientReportControlBlock_getRptId(rcb), reportCallbackFunction, dir);
                 sprintf(log_msg_iecclient, "    Installed report handler for %s\n", report_dataset.first.c_str());
                 log(log_msg_iecclient);
+
+                /*Reverse the RCB before enabling reports (required for unbuffered URCBs) */
+                ClientReportControlBlock_setResv(rcb, true);
+                IedConnection_setRCBValues(con, &error, rcb, RCB_ELEMENT_RESV, true);
+
+                if (error != IED_ERROR_OK) {
+                    sprintf(log_msg_iecclient, "     Reserve RCB[%i] failed (code: %i)\n", k, error);
+                    log(log_msg_iecclient);
+                    continue;
+                }
 
                 /* Set trigger options and enable report */
                 ClientReportControlBlock_setTrgOps(rcb, TRG_OPT_DATA_UPDATE | TRG_OPT_INTEGRITY | TRG_OPT_GI | TRG_OPT_DATA_CHANGED);
@@ -436,6 +579,8 @@ void run_iec61850_client()
         //check for change in control values
         Thread_sleep(100);
         checkControlChanges();
+        checkSettingGroupChanges();
+        checkSettingGroupChangesDist();
     }
 
     for (auto con : conList) {
