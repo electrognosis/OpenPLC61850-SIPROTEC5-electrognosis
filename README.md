@@ -1,3 +1,56 @@
+# OpenPLC61850 with SIPROTEC 5 protection relays
+
+This repository is a fork of [OpenPLC61850](https://github.com/smartgridadsc/OpenPLC61850)
+(M. M. Roomi, W. S. Ong, D. Mashima, S. M. S. Hussain), which extends
+[OpenPLC v3](https://github.com/thiagoralves/OpenPLC_v3) by Thiago Alves with an IEC 61850 MMS
+client and server. It contains the modifications with which the OpenPLC61850 MMS client was
+integrated with the Siemens SIPROTEC 5 distance (7SX85) and overcurrent (7SJ82) relays of a
+150 kV line bay in the Industrial & Substation Automation Lab of the National Technical
+University of Athens (NTUA), as described in:
+
+> S. T. Michailidis, M. Apostolidis, G. Korres, "Integrating an Open-Source IEC 61850 MMS Client
+> with Commercial Protection Relays: Architecture, Engineering Workflow and Secondary-Injection
+> Validation in a 150 kV Line-Bay Testbed," *Energies* **2026**, 19(23), 5937.
+> https://doi.org/10.3390/en19235937
+
+## Changes with respect to OpenPLC61850 (commit `57c49bd`)
+
+Applicable to any IEC 61850 server:
+
+- **Mapper:** SCL defaults of `RptEnabled max` (1) and `indexed` (true) applied, two-digit RCB
+  instance numbers, `BR` or `RP` according to `buffered`.
+- **Client:** reservation of unbuffered RCBs before they are enabled; select-before-operate
+  (SBO with enhanced security) with logging of the last control error; type-aware decoding of
+  double-point (`Dbpos`) positions in the control pre-check; setting-group switching by an MMS
+  write of `LLN0.SGCB.ActSG` with read-back confirmation.
+- **Web layer:** forcing and monitoring of word registers (`%QW<n>.0`); fix of the force form.
+
+Specific to the testbed of the paper: the IP addresses and MMS domains of the two setting-group
+functions in `webserver/core/iec61850client.cpp`, and `webserver/core/glueVars.cpp`.
+
+The SCL files, the Structured Text program, the client map and the QuickCMC test file of the
+study are in [`energies-4722948/`](energies-4722948/).
+
+**Laboratory use only.** MMS is used without encryption or authentication, and the testbed relies
+on a switching-authority override and an emulated circuit breaker. The software has not been
+evaluated for security and must not be connected to an operational substation.
+
+## Citation
+
+If you use this work, please cite the paper above and the original OpenPLC61850 publication:
+M. M. Roomi, W. S. Ong, D. Mashima, S. M. S. Hussain, "OpenPLC61850: An IEC 61850 MMS compatible
+open source PLC for smart grid research," *SoftwareX* **2022**, 17, 100917.
+https://doi.org/10.1016/j.softx.2021.100917
+
+## License
+
+GNU General Public License v3.0, as the original project (see [LICENSE](LICENSE)).
+
+---
+
+*The original README of OpenPLC61850 follows. Its git and ZIP instructions refer to the original
+repository; to use the modified version, clone this repository instead.*
+
 
 # 1. OpenPLC61850
 

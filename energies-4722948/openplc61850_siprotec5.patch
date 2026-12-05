@@ -1,0 +1,344 @@
+diff --git a/utils/iec61850_mapper_src/mapper.cpp b/utils/iec61850_mapper_src/mapper.cpp
+index c20a311..56eb7fc 100644
+--- a/utils/iec61850_mapper_src/mapper.cpp
++++ b/utils/iec61850_mapper_src/mapper.cpp
+@@ -124,11 +124,15 @@ void get_report_dataset(xml_document &sclfile)
+             std::string report_name = report.attribute("name").value();
+             std::string dataset_ref = get_dataSet_reference(sclfile, report.attribute("datSet").value()); 
+         
+-            int numInstances = std::stoi(report.child("RptEnabled").attribute("max").value());
+-            for(int i = 1; i <= numInstances; i++) {
+-                char inst[10];
+-                sprintf(inst, "%02d", i);
+-                reports_datasets.push_back(pdld_name + "/LLN0.RP." + report_name + inst + " " + dataset_ref);
++            xml_node rpt_enabled = report.child("RptEnabled");
++            xml_attribute max_attr = rpt_enabled.attribute("max");
++            int numInstances = max_attr.empty() ? 1 : std::stoi(max_attr.value());   /* SCL default: max = 1 */
++            std::string report_type = (std::string(report.attribute("buffered").value()) == "true") ? "BR" : "RP";
++            bool indexed = (std::string(report.attribute("indexed").value()) != "false");  /* SCL default: indexed = true */
++            for (int i = 1; i <= numInstances; i++) {
++                char inst[4] = "";
++                if (indexed) sprintf(inst, "%02d", i);   /* IEC 61850-8-1: two-digit instance number */
++                reports_datasets.push_back(pdld_name + "/LLN0." + report_type + "." + report_name + inst + " " + dataset_ref);
+             }
+         }
+     }
+diff --git a/webserver/core/glueVars.cpp b/webserver/core/glueVars.cpp
+index 377a546..a470946 100644
+--- a/webserver/core/glueVars.cpp
++++ b/webserver/core/glueVars.cpp
+@@ -61,6 +61,14 @@ IEC_LINT *special_functions[BUFFER_SIZE];
+ 
+ void glueVars()
+ {
++	bool_output[0][1] = __QX00_1;
++	bool_output[0][2] = __QX00_2;
++	bool_output[0][3] = __QX00_3;
++	int_output[0] = __QW0_0;
++	bool_output[0][4] = __QX00_4;
++	bool_output[0][5] = __QX00_5;
++	bool_output[0][6] = __QX00_6;
++	int_output[1] = __QW1_0;
+ }
+ 
+ void updateTime()
+diff --git a/webserver/core/iec61850client.cpp b/webserver/core/iec61850client.cpp
+index 6b4b778..8b1566e 100644
+--- a/webserver/core/iec61850client.cpp
++++ b/webserver/core/iec61850client.cpp
+@@ -58,9 +58,20 @@ std::unordered_map<std::string, std::string> clientside_mapping; //iec61850 da -
+ std::string trimFC(char *entryName)
+ {
+     std::string object = "";
++    bool insideBrackets = false;
+ 
+-    for (int i = 0; i < strlen(entryName) && entryName[i] != '['; i++) {
+-        object += entryName[i];
++    for (int i = 0; i < strlen(entryName); i++) {
++        if (entryName[i] == '[') {
++            insideBrackets = true;
++            continue;
++        }
++        if (entryName[i] == ']') {
++            insideBrackets = false;
++            continue;
++        }
++        if (!insideBrackets) {
++            object += entryName[i];
++        }
+     }
+ 
+     return object;
+@@ -149,6 +160,13 @@ void sendOperateCommand(int iedindex, std::string target, bool newVal)
+     MmsValue *ctlVal = MmsValue_newBoolean(newVal);
+ 
+     ControlObjectClient_setOrigin(control, NULL, 3);
++    if (!ControlObjectClient_selectWithValue(control, ctlVal)) {
++        sprintf(log_msg_iecclient, "Failed to select-with-value %s for IED%i (error code: %d)\n", trimmedtarget.c_str(), iedindex, (int)ControlObjectClient_getLastError(control));
++        log(log_msg_iecclient);
++        MmsValue_delete(ctlVal);
++        ControlObjectClient_destroy(control);
++        return;
++    }
+ 
+     if (ControlObjectClient_operate(control, ctlVal, 0 /* operate now */)) {
+         sprintf(log_msg_iecclient, "%s operated successfully\n", trimmedtarget.c_str());
+@@ -179,15 +197,28 @@ void checkControlChanges()
+                 std::string stvalstr = it.first;
+                 stvalstr = stvalstr.substr(0, stvalstr.find("Oper"));
+                 stvalstr = stvalstr + "stVal";
+-                bool iedvalue = IedConnection_readBooleanValue(con, &error, stvalstr.c_str(), IEC61850_FC_ST);
+-                if(error != IED_ERROR_OK) {
++                MmsValue* stvalMms = IedConnection_readObject(con, &error, stvalstr.c_str(), IEC61850_FC_ST);
++                if(error != IED_ERROR_OK || stvalMms == NULL) {
+                     sprintf(log_msg_iecclient, "ErrorCheckingValueBeforeWriting for %s\n", stvalstr.c_str());
+                     log(log_msg_iecclient);
+                     continue;
+                 }
+-                if (iedvalue == newvalue) {
++                bool skip;
++                MmsType stvalType = MmsValue_getType(stvalMms);
++                if (stvalType == MMS_BOOLEAN) {
++                    skip = ((bool) MmsValue_getBoolean(stvalMms) == newvalue);
++                }
++                else {
++                    /* Dbpos: skip only if the device is exactly in the requested state;
++                       intermediate (00) and bad (11) never suppress a command */
++                    Dbpos pos = Dbpos_fromMmsValue(stvalMms);
++                    skip = newvalue ? (pos == DBPOS_ON) : (pos == DBPOS_OFF);
++                }
++                MmsValue_delete(stvalMms);
++                if (skip) {
+                     continue;
+                 }
++               
+ 
+                 if (newvalue) {
+                     sprintf(log_msg_iecclient, "Change in value detected (%s) = true\n", it.first.c_str());
+@@ -206,6 +237,108 @@ void checkControlChanges()
+     }
+ }
+ 
++void checkSettingGroupChanges()
++{
++    static int lastRequestedSG = -1;
++    int16_t requestedSG = read_int16("%QW0.0");
++
++    if (requestedSG == lastRequestedSG || requestedSG <= 0) {
++        return;
++    }
++
++    int iedIndex = -1;
++    for (int i = 0; i < iedlist.size(); i++) {
++        if (iedlist.at(i).ipaddr == "172.16.1.3") {
++            iedIndex = i;
++            break;
++        }
++    }
++
++    if (iedIndex == -1) {
++        sprintf(log_msg_iecclient, "SGCB: could not find IED with ip 172.16.1.3\n");
++        log(log_msg_iecclient);
++        return;
++    }
++
++    IedConnection con = conList.at(iedIndex);
++    IedClientError error;
++    MmsValue* sgValue = MmsValue_newUnsignedFromUint32((uint32_t)requestedSG);
++
++    IedConnection_writeObject(con, &error,
++        "P10_OCApplication/LLN0.SGCB.ActSG", IEC61850_FC_SP, sgValue);
++
++    if (error == IED_ERROR_OK) {
++        /* read-back verification of the active settings group */
++        MmsValue* actSg = IedConnection_readObject(con, &error,
++            "P10_OCApplication/LLN0.SGCB.ActSG", IEC61850_FC_SP);
++        if (error == IED_ERROR_OK && actSg != NULL &&
++            MmsValue_toUint32(actSg) == (uint32_t)requestedSG) {
++            sprintf(log_msg_iecclient, "SGCB.ActSG write to %d succeeded, read-back confirmed\n", requestedSG);
++            lastRequestedSG = requestedSG;
++        } else {
++            sprintf(log_msg_iecclient, "SGCB.ActSG write to %d accepted, read-back MISMATCH (read %d, error %d)\n",
++                requestedSG, actSg ? (int)MmsValue_toUint32(actSg) : -1, (int)error);
++        }
++        if (actSg != NULL) MmsValue_delete(actSg);
++    } else {
++        sprintf(log_msg_iecclient, "SGCB.ActSG write to %d FAILED, error: %d\n", requestedSG, (int)error);
++    }
++    log(log_msg_iecclient);
++
++    MmsValue_delete(sgValue);
++}
++
++void checkSettingGroupChangesDist()
++{
++    static int lastRequestedSG = -1;
++    int16_t requestedSG = read_int16("%QW1.0");
++
++    if (requestedSG == lastRequestedSG || requestedSG <= 0) {
++        return;
++    }
++
++    int iedIndex = -1;
++    for (int i = 0; i < iedlist.size(); i++) {
++        if (iedlist.at(i).ipaddr == "172.16.1.2") {
++            iedIndex = i;
++            break;
++        }
++    }
++
++    if (iedIndex == -1) {
++        sprintf(log_msg_iecclient, "SGCB: could not find IED with ip 172.16.1.2\n");
++        log(log_msg_iecclient);
++        return;
++    }
++
++    IedConnection con = conList.at(iedIndex);
++    IedClientError error;
++    MmsValue* sgValue = MmsValue_newUnsignedFromUint32((uint32_t)requestedSG);
++
++    IedConnection_writeObject(con, &error,
++        "DIST_P10Application/LLN0.SGCB.ActSG", IEC61850_FC_SP, sgValue);
++
++    if (error == IED_ERROR_OK) {
++        /* read-back verification of the active settings group */
++        MmsValue* actSg = IedConnection_readObject(con, &error,
++            "DIST_P10Application/LLN0.SGCB.ActSG", IEC61850_FC_SP);
++        if (error == IED_ERROR_OK && actSg != NULL &&
++            MmsValue_toUint32(actSg) == (uint32_t)requestedSG) {
++            sprintf(log_msg_iecclient, "SGCB.ActSG (DIST) write to %d succeeded, read-back confirmed\n", requestedSG);
++            lastRequestedSG = requestedSG;
++        } else {
++            sprintf(log_msg_iecclient, "SGCB.ActSG (DIST) write to %d accepted, read-back MISMATCH (read %d, error %d)\n",
++                requestedSG, actSg ? (int)MmsValue_toUint32(actSg) : -1, (int)error);
++        }
++        if (actSg != NULL) MmsValue_delete(actSg);
++    } else {
++        sprintf(log_msg_iecclient, "SGCB.ActSG (DIST) write to %d FAILED, error: %d\n", requestedSG, (int)error);
++    }
++    log(log_msg_iecclient);
++
++    MmsValue_delete(sgValue);
++}
++
+ void process_client_mapping()
+ {
+     std::ifstream mapfile(CLIENTMAP_FILENAME);
+@@ -377,7 +510,7 @@ void run_iec61850_client()
+             std::vector<std::pair<std::string, std::string>> &reportvector = ied.rcb_dataset_list.at(j);
+             bool isReportConnected = false;
+             for (int k = 0; k < reportvector.size() && !isReportConnected; k++) {
+-                std::pair<std::string, std::string> &report_dataset = reportvector.at(k);
++                std::pair<std::string, std::string> report_dataset = reportvector.at(k);
+ 
+                 rcb = IedConnection_getRCBValues(con, &error, report_dataset.first.c_str(), NULL);
+                 if (error != IED_ERROR_OK) {
+@@ -397,6 +530,16 @@ void run_iec61850_client()
+                 sprintf(log_msg_iecclient, "    Installed report handler for %s\n", report_dataset.first.c_str());
+                 log(log_msg_iecclient);
+ 
++                /*Reverse the RCB before enabling reports (required for unbuffered URCBs) */
++                ClientReportControlBlock_setResv(rcb, true);
++                IedConnection_setRCBValues(con, &error, rcb, RCB_ELEMENT_RESV, true);
++
++                if (error != IED_ERROR_OK) {
++                    sprintf(log_msg_iecclient, "     Reserve RCB[%i] failed (code: %i)\n", k, error);
++                    log(log_msg_iecclient);
++                    continue;
++                }
++
+                 /* Set trigger options and enable report */
+                 ClientReportControlBlock_setTrgOps(rcb, TRG_OPT_DATA_UPDATE | TRG_OPT_INTEGRITY | TRG_OPT_GI | TRG_OPT_DATA_CHANGED);
+                 ClientReportControlBlock_setRptEna(rcb, true);
+@@ -436,6 +579,8 @@ void run_iec61850_client()
+         //check for change in control values
+         Thread_sleep(100);
+         checkControlChanges();
++        checkSettingGroupChanges();
++        checkSettingGroupChangesDist();
+     }
+ 
+     for (auto con : conList) {
+diff --git a/webserver/monitoring.py b/webserver/monitoring.py
+index 51a6b82..e2ee21b 100644
+--- a/webserver/monitoring.py
++++ b/webserver/monitoring.py
+@@ -71,7 +71,7 @@ def modbus_monitor():
+             
+         elif (debug_data.location.find('QW')) > 0:
+             #Reading Holding Registers
+-            mb_address = debug_data.location.split('%QW')[1]
++            mb_address = debug_data.location.split('%QW')[1].split('.')[0]
+             result = mb_client.read_holding_registers(int(mb_address), 1)
+             debug_data.value = result.registers[0]
+             
+diff --git a/webserver/pages.py b/webserver/pages.py
+index faa650e..11daae9 100644
+--- a/webserver/pages.py
++++ b/webserver/pages.py
+@@ -916,6 +916,10 @@ point_info_tail = """
+         document.getElementById('force_checkbox').onchange = function()
+         {
+             setupSelector();
++            if (document.getElementById('force_checkbox').checked == true)
++            {
++                clearTimeout(timeoutID);
++            }
+         }
+         
+         function loadData()
+diff --git a/webserver/webserver.py b/webserver/webserver.py
+index 49b6c0f..dce98e2 100644
+--- a/webserver/webserver.py
++++ b/webserver/webserver.py
+@@ -1382,6 +1382,34 @@ def monitoring():
+         return flask.redirect(flask.url_for('login'))
+     else:
+         if (openplc_runtime.status() == "Compiling"): return draw_compiling_page()
++        if flask.request.method == 'POST':
++            try:
++                point_id_str = flask.request.form.get('point_id')
++                print("DEBUG FORCE - full form data: " + str(dict(flask.request.form)))
++                sys.stdout.flush()
++                forced_value_str = flask.request.form.get('forced_value')
++                if point_id_str is not None and forced_value_str is not None:
++                    debug_data = monitor.debug_vars[int(point_id_str)]
++                    if debug_data.type == 'BOOL' and debug_data.location.startswith('%QX'):
++                        loc = debug_data.location[3:]
++                        byte_str, bit_str = loc.split('.')
++                        coil_addr = int(byte_str) * 8 + int(bit_str)
++                        bool_val = (forced_value_str == 'TRUE')
++                        from pymodbus.client.sync import ModbusTcpClient
++                        mb_client = ModbusTcpClient('127.0.0.1', port=502)
++                        mb_client.connect()
++                        mb_client.write_coil(coil_addr, bool_val)
++                        mb_client.close()
++                    elif debug_data.type == 'INT' and debug_data.location.startswith('%QW'):
++                        reg_addr = int(debug_data.location.split('%QW')[1].split('.')[0])
++                        int_val = int(forced_value_str)
++                        from pymodbus.client.sync import ModbusTcpClient
++                        mb_client = ModbusTcpClient('127.0.0.1', port=502)
++                        mb_client.connect()
++                        mb_client.write_register(reg_addr, int_val)
++                        mb_client.close()
++            except Exception as force_err:
++                print("Force write failed: " + str(force_err))
+         return_str = pages.w3_style + pages.monitoring_head + draw_top_div()
+         return_str += """
+             <div class='main'>
+@@ -1582,7 +1610,6 @@ def point_info():
+                     <h2>Point Details</h2>
+                     <br>
+                     <div id='monitor_point'>
+-                        <input type='hidden' value='""" + point_id + """' id='point_id' name='point_id'/>
+                         <p style='font-family:"Roboto", sans-serif; font-size:16px'><b>Point Name:</b> """ + debug_data.name + """</p>
+                         <p style='font-family:"Roboto", sans-serif; font-size:16px'><b>Type:</b> """ + debug_data.type + """</p>
+                         <p style='font-family:"Roboto", sans-serif; font-size:16px'><b>Location:</b> """ + debug_data.location + "</p>"
+@@ -1607,6 +1634,7 @@ def point_info():
+                         <br>
+                     </div>
+                     <form action="/monitoring" method="post">
++                        <input type='hidden' value='""" + point_id + """' id='point_id' name='point_id'/>
+                         <label class="container">
+                             <b>Force Point Value: </b>
+                             <input id="force_checkbox" type="checkbox">

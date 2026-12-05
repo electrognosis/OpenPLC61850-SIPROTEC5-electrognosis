@@ -1,0 +1,55 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the paper below and the original OpenPLC61850 publication."
+title: "OpenPLC61850 with SIPROTEC 5 protection relays"
+type: software
+license: GPL-3.0
+authors:
+  - family-names: Michailidis
+    given-names: Socrates Theofanis
+    affiliation: "National Technical University of Athens"
+  - family-names: Apostolidis
+    given-names: Margaritis
+    affiliation: "National Technical University of Athens"
+  - family-names: Korres
+    given-names: George
+    affiliation: "National Technical University of Athens"
+keywords:
+  - IEC 61850
+  - MMS
+  - OpenPLC61850
+  - SIPROTEC 5
+  - protection relays
+  - substation automation
+preferred-citation:
+  type: article
+  title: "Integrating an Open-Source IEC 61850 MMS Client with Commercial Protection Relays: Architecture, Engineering Workflow and Secondary-Injection Validation in a 150 kV Line-Bay Testbed"
+  authors:
+    - family-names: Michailidis
+      given-names: Socrates Theofanis
+    - family-names: Apostolidis
+      given-names: Margaritis
+    - family-names: Korres
+      given-names: George
+  journal: "Energies"
+  year: 2026
+  volume: 19
+  issue: 23
+  start: 5937
+  doi: "10.3390/en19235937"
+references:
+  - type: article
+    title: "OpenPLC61850: An IEC 61850 MMS compatible open source PLC for smart grid research"
+    authors:
+      - family-names: Roomi
+        given-names: Muhammad M.
+      - family-names: Ong
+        given-names: Wen Shei
+      - family-names: Mashima
+        given-names: Daisuke
+      - family-names: Hussain
+        given-names: Suhail S. M.
+    journal: "SoftwareX"
+    year: 2022
+    volume: 17
+    start: 100917
+    doi: "10.1016/j.softx.2021.100917"
