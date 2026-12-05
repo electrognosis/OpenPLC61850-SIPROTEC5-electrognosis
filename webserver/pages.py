@@ -916,6 +916,10 @@ point_info_tail = """
         document.getElementById('force_checkbox').onchange = function()
         {
             setupSelector();
+            if (document.getElementById('force_checkbox').checked == true)
+            {
+                clearTimeout(timeoutID);
+            }
         }
         
         function loadData()

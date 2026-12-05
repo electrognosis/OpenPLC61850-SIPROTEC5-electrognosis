@@ -1382,6 +1382,34 @@ def monitoring():
         return flask.redirect(flask.url_for('login'))
     else:
         if (openplc_runtime.status() == "Compiling"): return draw_compiling_page()
+        if flask.request.method == 'POST':
+            try:
+                point_id_str = flask.request.form.get('point_id')
+                print("DEBUG FORCE - full form data: " + str(dict(flask.request.form)))
+                sys.stdout.flush()
+                forced_value_str = flask.request.form.get('forced_value')
+                if point_id_str is not None and forced_value_str is not None:
+                    debug_data = monitor.debug_vars[int(point_id_str)]
+                    if debug_data.type == 'BOOL' and debug_data.location.startswith('%QX'):
+                        loc = debug_data.location[3:]
+                        byte_str, bit_str = loc.split('.')
+                        coil_addr = int(byte_str) * 8 + int(bit_str)
+                        bool_val = (forced_value_str == 'TRUE')
+                        from pymodbus.client.sync import ModbusTcpClient
+                        mb_client = ModbusTcpClient('127.0.0.1', port=502)
+                        mb_client.connect()
+                        mb_client.write_coil(coil_addr, bool_val)
+                        mb_client.close()
+                    elif debug_data.type == 'INT' and debug_data.location.startswith('%QW'):
+                        reg_addr = int(debug_data.location.split('%QW')[1].split('.')[0])
+                        int_val = int(forced_value_str)
+                        from pymodbus.client.sync import ModbusTcpClient
+                        mb_client = ModbusTcpClient('127.0.0.1', port=502)
+                        mb_client.connect()
+                        mb_client.write_register(reg_addr, int_val)
+                        mb_client.close()
+            except Exception as force_err:
+                print("Force write failed: " + str(force_err))
         return_str = pages.w3_style + pages.monitoring_head + draw_top_div()
         return_str += """
             <div class='main'>
@@ -1582,7 +1610,6 @@ def point_info():
                     <h2>Point Details</h2>
                     <br>
                     <div id='monitor_point'>
-                        <input type='hidden' value='""" + point_id + """' id='point_id' name='point_id'/>
                         <p style='font-family:"Roboto", sans-serif; font-size:16px'><b>Point Name:</b> """ + debug_data.name + """</p>
                         <p style='font-family:"Roboto", sans-serif; font-size:16px'><b>Type:</b> """ + debug_data.type + """</p>
                         <p style='font-family:"Roboto", sans-serif; font-size:16px'><b>Location:</b> """ + debug_data.location + "</p>"
@@ -1607,6 +1634,7 @@ def point_info():
                         <br>
                     </div>
                     <form action="/monitoring" method="post">
+                        <input type='hidden' value='""" + point_id + """' id='point_id' name='point_id'/>
                         <label class="container">
                             <b>Force Point Value: </b>
                             <input id="force_checkbox" type="checkbox">

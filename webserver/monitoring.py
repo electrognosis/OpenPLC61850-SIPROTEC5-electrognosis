@@ -71,7 +71,7 @@ def modbus_monitor():
             
         elif (debug_data.location.find('QW')) > 0:
             #Reading Holding Registers
-            mb_address = debug_data.location.split('%QW')[1]
+            mb_address = debug_data.location.split('%QW')[1].split('.')[0]
             result = mb_client.read_holding_registers(int(mb_address), 1)
             debug_data.value = result.registers[0]
             
