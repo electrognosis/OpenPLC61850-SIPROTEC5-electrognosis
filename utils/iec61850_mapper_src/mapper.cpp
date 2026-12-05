@@ -124,11 +124,15 @@ void get_report_dataset(xml_document &sclfile)
             std::string report_name = report.attribute("name").value();
             std::string dataset_ref = get_dataSet_reference(sclfile, report.attribute("datSet").value()); 
         
-            int numInstances = std::stoi(report.child("RptEnabled").attribute("max").value());
-            for(int i = 1; i <= numInstances; i++) {
-                char inst[10];
-                sprintf(inst, "%02d", i);
-                reports_datasets.push_back(pdld_name + "/LLN0.RP." + report_name + inst + " " + dataset_ref);
+            xml_node rpt_enabled = report.child("RptEnabled");
+            xml_attribute max_attr = rpt_enabled.attribute("max");
+            int numInstances = max_attr.empty() ? 1 : std::stoi(max_attr.value());   /* SCL default: max = 1 */
+            std::string report_type = (std::string(report.attribute("buffered").value()) == "true") ? "BR" : "RP";
+            bool indexed = (std::string(report.attribute("indexed").value()) != "false");  /* SCL default: indexed = true */
+            for (int i = 1; i <= numInstances; i++) {
+                char inst[4] = "";
+                if (indexed) sprintf(inst, "%02d", i);   /* IEC 61850-8-1: two-digit instance number */
+                reports_datasets.push_back(pdld_name + "/LLN0." + report_type + "." + report_name + inst + " " + dataset_ref);
             }
         }
     }
