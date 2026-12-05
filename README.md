@@ -1,5 +1,7 @@
 # OpenPLC61850 with SIPROTEC 5 protection relays
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24866461.svg)](https://doi.org/10.5281/zenodo.24866461)
+
 This repository is a fork of [OpenPLC61850](https://github.com/smartgridadsc/OpenPLC61850)
 (M. M. Roomi, W. S. Ong, D. Mashima, S. M. S. Hussain), which extends
 [OpenPLC v3](https://github.com/thiagoralves/OpenPLC_v3) by Thiago Alves with an IEC 61850 MMS

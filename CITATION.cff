@@ -3,6 +3,9 @@ message: "If you use this software, please cite the paper below and the original
 title: "OpenPLC61850 with SIPROTEC 5 protection relays"
 type: software
 license: GPL-3.0
+doi: "10.5281/zenodo.24866461"
+repository-code: "https://github.com/electrognosis/OpenPLC61850-SIPROTEC5-electrognosis"
+version: "1.0.0"
 authors:
   - family-names: Michailidis
     given-names: Socrates Theofanis
