@@ -61,6 +61,14 @@ IEC_LINT *special_functions[BUFFER_SIZE];
 
 void glueVars()
 {
+	bool_output[0][1] = __QX00_1;
+	bool_output[0][2] = __QX00_2;
+	bool_output[0][3] = __QX00_3;
+	int_output[0] = __QW0_0;
+	bool_output[0][4] = __QX00_4;
+	bool_output[0][5] = __QX00_5;
+	bool_output[0][6] = __QX00_6;
+	int_output[1] = __QW1_0;
 }
 
 void updateTime()
